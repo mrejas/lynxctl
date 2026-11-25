@@ -425,7 +425,7 @@ func (f *fakeServer) search(w http.ResponseWriter, r *http.Request) {
 		for _, o := range f.sortedObjects(kind) {
 			if match(o.Name(), o.Meta) {
 				results = append(results, map[string]any{"type": t, "id": o.ID, "name": o.Name(), "installation_id": o.InstallationID,
-					"meta_matches": map[string]any{"name": o.Name()}})
+					"meta_matches": map[string]any{"name": o.Name()}, "metadata": o.Meta})
 			}
 		}
 	}

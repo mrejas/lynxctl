@@ -215,7 +215,7 @@ func (src *valueSource) targetFor(topic string) target {
 }
 
 func (a *App) newGetCommand() *cobra.Command {
-	var topics []string
+	var topics, columns []string
 	var sel selection
 	cmd := &cobra.Command{
 		Use:   "get [function]...",
@@ -256,26 +256,32 @@ only the raw values, one per line.`,
 				latest[status[i].Topic] = &status[i]
 			}
 			views := []valueView{}
-			rows := output.Rows{Columns: []output.Column{
-				{Header: "name"}, {Header: "value"}, {Header: "time"},
-				{Header: "id", Wide: true}, {Header: "topic", Wide: true}, {Header: "raw", Wide: true}, {Header: "msg", Wide: true},
-			}, IDColumn: 5}
+			list := []valueRow{}
 			for _, t := range src.targets {
 				v := t.view(latest[t.topic])
 				views = append(views, v)
-				id, raw := "", ""
-				if v.FunctionID != 0 {
-					id = strconv.FormatInt(v.FunctionID, 10)
-				}
-				if v.Value != nil {
-					raw = rawValue(*v.Value)
-				}
-				rows.Rows = append(rows.Rows, []string{t.name(), v.Formatted, formatTimestamp(v.Timestamp), id, t.topic, raw, v.Msg})
+				list = append(list, valueRow{t, v})
 			}
-			showMsgColumn(&rows, views)
+			cols := []listColumn[valueRow]{
+				{header: "name", value: func(r valueRow) string { return r.t.name() }},
+				{header: "value", value: func(r valueRow) string { return r.v.Formatted }},
+				{header: "time", value: func(r valueRow) string { return formatTimestamp(r.v.Timestamp) }},
+				{header: "id", wide: true, value: func(r valueRow) string {
+					if r.v.FunctionID == 0 {
+						return ""
+					}
+					return strconv.FormatInt(r.v.FunctionID, 10)
+				}},
+			}
+			cols = append(cols, valueColumns(views)...)
+			rows, err := listRows(pr, cols, list, 5, columns, valueRowMeta)
+			if err != nil {
+				return err
+			}
 			return pr.List(views, rows)
 		},
 	}
+	addColumnsFlag(cmd, &columns, getColumnNames)
 	cmd.Flags().StringArrayVar(&topics, "topic", nil, "read a topic directly (relative to the installation; repeatable)")
 	a.addSelectionFlags(cmd, &sel)
 	return cmd
@@ -360,6 +366,7 @@ type logOptions struct {
 	oldest   bool
 	aggr     string
 	interval string
+	columns  []string
 }
 
 func (a *App) newLogCommand() *cobra.Command {
@@ -394,6 +401,7 @@ server from the time range).`,
 	f.BoolVar(&opts.oldest, "oldest", false, "with --limit, keep the oldest values instead of the latest")
 	f.StringVar(&opts.aggr, "aggr", "", "aggregate: avg, min, max, median, sum, count, first, last, spread, stddev, percentile(X), integral(X)")
 	f.StringVar(&opts.interval, "interval", "", "aggregation interval, e.g. 10m, 1h, 1d")
+	addColumnsFlag(cmd, &opts.columns, logColumnNames)
 	cmd.MarkFlagsMutuallyExclusive("since", "from")
 	_ = cmd.RegisterFlagCompletionFunc("aggr", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{"avg", "min", "max", "median", "sum", "count", "first", "last", "spread", "stddev"}, cobra.ShellCompDirectiveNoFileComp
@@ -463,26 +471,30 @@ func (a *App) showLog(ctx context.Context, refs []string, opts logOptions) error
 		slices.Reverse(entries)
 	}
 
-	showName := len(src.targets) != 1
-	rows := output.Rows{Columns: []output.Column{{Header: "time"}}}
-	if showName {
-		rows.Columns = append(rows.Columns, output.Column{Header: "name"})
-	}
-	rows.Columns = append(rows.Columns, output.Column{Header: "value"},
-		output.Column{Header: "topic", Wide: true}, output.Column{Header: "raw", Wide: true}, output.Column{Header: "msg", Wide: true})
-	rows.IDColumn = len(rows.Columns) - 2 // -q prints the raw values
 	views := []valueView{}
+	list := []valueRow{}
 	for i := range entries {
 		t := src.targetFor(entries[i].Topic)
 		v := t.view(&entries[i])
 		views = append(views, v)
-		row := []string{formatTimestamp(v.Timestamp)}
-		if showName {
-			row = append(row, t.name())
-		}
-		rows.Rows = append(rows.Rows, append(row, v.Formatted, t.topic, rawValue(entries[i].Value), v.Msg))
+		list = append(list, valueRow{t, v})
 	}
-	showMsgColumn(&rows, views)
+	// The name is left out when only one function is shown.
+	single := len(src.targets) == 1
+	cols := []listColumn[valueRow]{
+		{header: "time", value: func(r valueRow) string { return formatTimestamp(r.v.Timestamp) }},
+		{header: "name", extra: single, value: func(r valueRow) string { return r.t.name() }},
+		{header: "value", value: func(r valueRow) string { return r.v.Formatted }},
+	}
+	cols = append(cols, valueColumns(views)...)
+	idColumn := 4 // -q prints the raw values
+	if single {
+		idColumn = 3
+	}
+	rows, err := listRows(pr, cols, list, idColumn, opts.columns, valueRowMeta)
+	if err != nil {
+		return err
+	}
 	if err := pr.List(views, rows); err != nil {
 		return err
 	}
@@ -624,13 +636,46 @@ func (a *App) printWatched(t target, payload []byte, width int) {
 	}
 }
 
-// showMsgColumn shows the msg column (the last one) in the normal table too
-// when any value has a message, e.g. the payload of a LoRa device.
-func showMsgColumn(rows *output.Rows, views []valueView) {
-	for _, v := range views {
-		if v.Msg != "" {
-			rows.Columns[len(rows.Columns)-1].Wide = false
-			return
-		}
+// valueRow is a row of get and log.
+type valueRow struct {
+	t target
+	v valueView
+}
+
+// valueRowMeta gives the meta of the function a value belongs to, for
+// meta columns chosen with --columns.
+func valueRowMeta(r valueRow) (api.Meta, api.Meta) {
+	if r.t.fn == nil {
+		return nil, nil
+	}
+	return r.t.fn.Meta, r.t.fn.ProtectedMeta
+}
+
+// valueColumns are the last columns of get and log. The msg column is also
+// shown in the normal table when any value has a message, e.g. the payload
+// of a LoRa device.
+func valueColumns(views []valueView) []listColumn[valueRow] {
+	hasMsg := slices.ContainsFunc(views, func(v valueView) bool { return v.Msg != "" })
+	return []listColumn[valueRow]{
+		{header: "topic", wide: true, value: func(r valueRow) string { return r.t.topic }},
+		{header: "raw", wide: true, value: func(r valueRow) string {
+			if r.v.Value == nil {
+				return ""
+			}
+			return rawValue(*r.v.Value)
+		}},
+		{header: "msg", wide: !hasMsg, value: func(r valueRow) string { return r.v.Msg }},
+		{header: "type", extra: true, value: func(r valueRow) string {
+			if r.t.fn == nil {
+				return ""
+			}
+			return r.t.fn.Type
+		}},
 	}
 }
+
+// The column names offered by --columns in get and log.
+var (
+	getColumnNames = append([]listColumn[valueRow]{{header: "name"}, {header: "value"}, {header: "time"}, {header: "id"}}, valueColumns(nil)...)
+	logColumnNames = append([]listColumn[valueRow]{{header: "time"}, {header: "name"}, {header: "value"}}, valueColumns(nil)...)
+)

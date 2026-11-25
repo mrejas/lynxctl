@@ -621,6 +621,11 @@ as directories:
   `meta.<key>` reaches a key that has the same name as a column. A leading
   `+` adds to the default columns (`-c +location`). The chosen columns are
   shown also without `-o wide`. JSON, YAML and `-q` are not affected.
+- `get`, `log` and `search` take `-c` the same way. In `get` and `log` a
+  meta key is read from the function the value belongs to
+  (`get -c name,value,unit,device_id`), and `type` is the function type. In
+  `search` it is read from the result's metadata, and `description`,
+  `created` and `updated` can be chosen too.
 - `-o json`, `-o yaml` and `-o csv` give machine-readable output. JSON and
   YAML contain the full API objects.
 - `-q` / `--quiet` prints only IDs, one per line, for piping:

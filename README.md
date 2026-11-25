@@ -60,6 +60,7 @@ lynxctl use "main street"        # select an installation by ID, client ID or (p
 lynxctl whoami
 lynxctl function list
 lynxctl function list -c +location       # default columns plus the "location" meta key
+lynxctl get -c name,value,device_id      # choose columns; meta keys of the functions work too
 lynxctl function get kitchen             # unique part of the name
 lynxctl function meta set kitchen unit=°C
 lynxctl device functions "hall sensor"

@@ -261,6 +261,10 @@ func TestSearch(t *testing.T) {
 	if r := env.mustRun("", "search", "--type", "function,device", "-q"); strings.Count(r.stdout, "\n") != 3 {
 		t.Errorf("search everything of two types = %q", r.stdout)
 	}
+	r = env.mustRun("", "search", "kitchen", "-c", "name,format,description")
+	if !strings.Contains(r.stdout, "FORMAT") || !strings.Contains(r.stdout, "%.1f °C") || strings.Contains(r.stdout, "INSTALLATION") {
+		t.Errorf("search -c:\n%s", r.stdout)
+	}
 	if r := env.run("", "search", "x", "--type", "gateway"); r.code != ExitUsage {
 		t.Errorf("invalid --type: exit %d", r.code)
 	}

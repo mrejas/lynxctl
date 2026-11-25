@@ -172,6 +172,35 @@ func TestGetShowsMsg(t *testing.T) {
 	}
 }
 
+func TestValueColumns(t *testing.T) {
+	_, env := valueSetup(t)
+	r := env.mustRun("", "get", "-c", "name,raw,format,topic_read")
+	for _, want := range []string{"NAME", "RAW", "FORMAT", "TOPIC_READ", "21.46", "%.1f °C", "obj/zwave/12/temperature"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("get -c lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "TIME") {
+		t.Errorf("get -c shows unchosen columns:\n%s", r.stdout)
+	}
+	if r := env.mustRun("", "get", "-c", "+type"); !strings.Contains(r.stdout, "TIME") || !strings.Contains(r.stdout, "switch") {
+		t.Errorf("get -c +type:\n%s", r.stdout)
+	}
+	if r := env.mustRun("", "get", "kitchen", "-q", "-c", "name"); r.stdout != "21.46\n" {
+		t.Errorf("get -q -c = %q", r.stdout)
+	}
+	r = env.mustRun("", "log", "kitchen", "-c", "name,value,format")
+	if !strings.Contains(r.stdout, "NAME") || !strings.Contains(r.stdout, "Kitchen temperature") || !strings.Contains(r.stdout, "%.1f °C") {
+		t.Errorf("log -c:\n%s", r.stdout)
+	}
+	if r := env.mustRun("", "log", "kitchen"); strings.Contains(r.stdout, "NAME") {
+		t.Errorf("log of one function shows the name:\n%s", r.stdout)
+	}
+	if r := env.mustRun("", "log", "kitchen", "-q"); r.stdout != "20.04\n21.46\n" {
+		t.Errorf("log -q = %q", r.stdout)
+	}
+}
+
 func TestSet(t *testing.T) {
 	srv, env := valueSetup(t)
 

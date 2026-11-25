@@ -15,13 +15,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrejas/lynxctl/internal/api"
-	"github.com/mrejas/lynxctl/internal/output"
 )
 
 var searchTypes = []string{"installation", "device", "function"}
 
 func (a *App) newSearchCommand() *cobra.Command {
-	var types, meta []string
+	var types, meta, columns []string
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "search [query]",
@@ -85,20 +84,9 @@ everything matching the filters is listed.`,
 				}
 			}
 			names := a.installationNames(ctx, s, results)
-			rows := output.Rows{Columns: []output.Column{
-				{Header: "type"}, {Header: "id"}, {Header: "name"}, {Header: "installation"},
-				{Header: "matches", Wide: true},
-			}, IDColumn: 1}
-			for _, o := range results {
-				var inst string
-				if str(o["type"]) == "installation" {
-					inst = "client ID " + strOf(o, "client_id", "clientID")
-				} else if id := strOf(o, "installation_id", "installationID"); names[id] != "" {
-					inst = names[id] + " (" + id + ")"
-				} else {
-					inst = id
-				}
-				rows.Rows = append(rows.Rows, []string{str(o["type"]), str(o["id"]), str(o["name"]), inst, formatMatches(firstOf(o, "meta_matches", "metaMatches"))})
+			rows, err := listRows(pr, searchColumns(names), results, 1, columns, searchMeta)
+			if err != nil {
+				return err
 			}
 			if err := pr.List(results, rows); err != nil {
 				return err
@@ -113,10 +101,42 @@ everything matching the filters is listed.`,
 	f.StringArrayVar(&types, "type", nil, "only find these types: installation, device, function (repeatable or comma-separated)")
 	f.StringArrayVar(&meta, "meta", nil, "only find objects whose meta `key=value` matches; * is a wildcard (repeatable)")
 	f.IntVar(&limit, "limit", 0, "maximum number of results (default and maximum: 10000)")
+	addColumnsFlag(cmd, &columns, searchColumns(nil))
 	_ = cmd.RegisterFlagCompletionFunc("type", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return searchTypes, cobra.ShellCompDirectiveNoFileComp
 	})
 	return cmd
+}
+
+// searchColumns are the columns of search results; names maps installation
+// IDs to names.
+func searchColumns(names map[string]string) []column {
+	return []column{
+		field("type", "type"),
+		field("id", "id"),
+		field("name", "name"),
+		{header: "installation", value: func(o api.JSONObject) string {
+			if str(o["type"]) == "installation" {
+				return "client ID " + strOf(o, "client_id", "clientID")
+			}
+			id := strOf(o, "installation_id", "installationID")
+			if names[id] != "" {
+				return names[id] + " (" + id + ")"
+			}
+			return id
+		}},
+		{header: "matches", wide: true, value: func(o api.JSONObject) string {
+			return formatMatches(firstOf(o, "meta_matches", "metaMatches"))
+		}},
+		{header: "description", extra: true, value: func(o api.JSONObject) string { return str(o["description"]) }},
+		{header: "created", extra: true, value: func(o api.JSONObject) string { return formatTime(float64(num(o, "created"))) }},
+		{header: "updated", extra: true, value: func(o api.JSONObject) string { return formatTime(float64(num(o, "updated"))) }},
+	}
+}
+
+// searchMeta gives the metadata of a search result.
+func searchMeta(o api.JSONObject) (api.Meta, api.Meta) {
+	return toMeta(firstOf(o, "metadata", "meta")), nil
 }
 
 // The server answers in snake_case like the rest of the API, while the
