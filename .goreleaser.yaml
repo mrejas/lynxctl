@@ -136,6 +136,48 @@ release:
   # public.
   draft: true
 
+# Homebrew cask in the tap IoTOpen/homebrew-tap, for
+#
+#   brew install iotopen/tap/lynxctl
+#
+# Releases are drafts, so the cask is proposed as a pull request in the tap
+# and merged once the release is published; until then its download URLs do
+# not work. Nothing is uploaded unless the HOMEBREW_TAP_TOKEN secret is set
+# (a token that can push and open pull requests in the tap).
+homebrew_casks:
+  - name: lynxctl
+    ids: [default]
+    binaries: [lynxctl]
+    homepage: https://github.com/mrejas/lynxctl
+    description: Command line interface for the IoT Open platform (formerly Lynx)
+    license: GPL-3.0-or-later
+    completions:
+      bash: completions/lynxctl.bash
+      zsh: completions/_lynxctl
+      fish: completions/lynxctl.fish
+    # The alias and its completions, which the fields above cannot express.
+    custom_block: |
+      binary "lynxctl", target: "iotopenctl"
+      bash_completion "completions/iotopenctl.bash"
+      zsh_completion "completions/_iotopenctl"
+      fish_completion "completions/iotopenctl.fish"
+    # The binary is not signed and notarized, so macOS would refuse to run
+    # it while it carries the quarantine flag Homebrew sets on downloads.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/lynxctl"]
+          end
+    repository:
+      owner: IoTOpen
+      name: homebrew-tap
+      branch: "lynxctl-{{ .Version }}"
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+      pull_request:
+        enabled: true
+    skip_upload: '{{ if not (index .Env "HOMEBREW_TAP_TOKEN") }}true{{ end }}'
+
 # Scoop and winget manifests are generated into dist/ but not uploaded.
 # To publish, create the bucket repository (and a fork of
 # microsoft/winget-pkgs), add the tokens as repository secrets and remove

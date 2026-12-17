@@ -16,6 +16,13 @@ Releases provide `.deb`, `.rpm` and `.apk` packages, which install both
 `lynxctl` and `iotopenctl` with shell completion, a `.zip` for Windows with
 both executables, and `.tar.gz` archives for Linux and macOS.
 
+With [Homebrew](https://brew.sh/) (macOS and Linux), which also installs
+`iotopenctl` and shell completion:
+
+```sh
+brew install iotopen/tap/lynxctl
+```
+
 From a tarball:
 
 ```sh
